@@ -18,6 +18,12 @@ courtvision/            reusable package (imported by the notebook)
   propagation.py        chained propagation (baseline)
   tracking.py           Phase 1-2 YOLO + ByteTrack (unchanged logic)
   viz.py                overlays and the landmark-selector page
+  rbl/                  Rwanda Basketball League broadcasts (FIBA courts): per-frame lane detection
+    venues.py           per-venue colour ranges and broadcast-overlay boxes (the only manual inputs)
+    lane_detect.py      painted-lane detection -> 4 corners, no propagation or manual seed
+    annotate.py         one-page ground-truth tool (click 4 lane corners per frame)
+    video.py            frame sampling from the game videos
+scripts/rbl_lane_eval.py     sample frames, detect, build the ground-truth page, score
 notebooks/
   courtvision_phase3.ipynb   current notebook (run on Kaggle)
   archive/                   original Phase 3 notebook + handover, unmodified
@@ -33,6 +39,15 @@ The notebook imports `courtvision` from whichever of these it finds first:
 2. this repo uploaded as a Kaggle dataset and attached as input.
 
 Also attach the dataset containing `best.pt`. SportsMOT frames are downloaded via `trackers` if not attached.
+
+## RBL lane detection (local)
+
+Game videos go in `courtvision_data/rbl/` (not committed; file names in `courtvision/rbl/venues.py`).
+
+```
+.venv/Scripts/python scripts/rbl_lane_eval.py                      # detect + contact sheets + ground-truth page
+.venv/Scripts/python scripts/rbl_lane_eval.py --gt rbl_lane_ground_truth.json   # score
+```
 
 ## Local tests
 
