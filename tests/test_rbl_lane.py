@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from courtvision.rbl.annotate import load_ground_truth, write_annotation_page
-from courtvision.rbl.lane_detect import LaneDetectParams, _baseline_side, detect_lane
+from courtvision.rbl.lane_detect import LaneDetectParams, _baseline_side, detect_lane, detect_lanes
 from courtvision.rbl.venues import VENUES
 from courtvision.rbl.video import frame_index_of, sample_frame_indices
 
@@ -89,6 +89,37 @@ def test_lane_cut_by_frame_edge_is_partial():
     d = detect_lane(_frame(lane=lane), VENUE)
     assert d.status in ("partial", "none")
     assert d.status != "detected"
+
+
+def test_complete_lane_preferred_over_partial_and_both_returned():
+    """Wide shot: a bigger lane cut by the right frame edge and a complete one. Both are returned,
+    the complete one first, even though the partial one is larger."""
+    near = TRUTH.mean(0) + (TRUTH - TRUTH.mean(0)) * 0.6 - [200, 0]          # complete, x 181-481
+    far = TRUTH + [-170, 148]                                                 # touches the bottom edge
+    left = _frame(lane=near)
+    right = _frame(lane=far, mirror=True)                                     # basket on the right, x 649-1149
+    img = np.hstack([left[:, :640], right[:, 640:]])
+    lanes = detect_lanes(img, VENUE)
+    assert [d.status for d in lanes] == ["detected", "partial"], [(d.status, d.failures) for d in lanes]
+    assert lanes[1].metrics["quad_area_px"] > lanes[0].metrics["quad_area_px"]
+    assert np.linalg.norm(lanes[0].corners - near, axis=1).max() < 2.0
+    assert detect_lane(img, VENUE).status == "detected"
+
+
+def test_strip_with_wood_on_one_side_only_is_rejected():
+    """Lane-coloured strip on the edge of the court (sideline lettering, bench floor): wood beside one
+    long side only, so no wood beside either 'lane line'."""
+    img = np.full((720, 1280, 3), _bgr(WOOD), np.uint8)
+    img[:300] = _bgr(GREEN)
+    cv2.rectangle(img, (400, 210), (700, 299), _bgr(LANE), -1)
+    d = detect_lane(img, VENUE)
+    assert d.status == "none" and "no_wood_beside_lane_lines" in d.failures, (d.status, d.failures)
+
+
+def test_small_lane_is_partial():
+    small = TRUTH.mean(0) + (TRUTH - TRUTH.mean(0)) * 0.42  # shortest side ~66 px
+    d = detect_lane(_frame(lane=small), VENUE)
+    assert d.status == "partial" and "lane_too_small" in d.failures, (d.status, d.failures)
 
 
 def test_baseline_side_rules():

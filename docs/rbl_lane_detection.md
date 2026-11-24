@@ -67,14 +67,42 @@ the references. Here no anchor or propagation is needed.
 frames, e.g. BK 51975 and PS 40419, were inspected while tuning), so these numbers are in-sample. A
 held-out check on other games is needed before treating them as general.
 
-## Known issues / next fixes
+## Fixes after the first scoring (2026-11-24)
 
-1. In wide shots return every lane, and never prefer a partial lane over a complete one.
-2. Reject thin sideline strips and lettering (PS 89887, 50071): e.g. require the lane to lie inside the
-   court (wood on the court side of both lane lines) or a minimum short-side length relative to the long side.
-3. Small far lanes in very wide shots (BK 119040): add a minimum lane size for trusting corners, or rely on
-   the full court model.
-4. Heavily occluded lanes are rejected as ambiguous (PS 79029, 103160): acceptable for now.
+1. **All lanes, complete first** (`detect_lanes`): every candidate is oriented and checked (not only the
+   largest); overlapping duplicates are dropped; complete lanes rank before partial ones. Scoring matches
+   the clicked lane to the nearest detected lane.
+2. **Lane must lie inside the court:** at least one lane line needs ≥ 0.4 wood beside it. All 13 sampled
+   detections below 0.4 were inspected and all were false (dark boxes, clothing, sideline lettering); all
+   true lanes scored ≥ 0.4.
+3. **Small lanes are not trusted:** shortest side < 80 px → `partial` (`lane_too_small`).
+
+Effect on the 400 sampled frames: all 6 trusted false detections found by inspection are gone (BK 21796,
+138042, 152572; PS 89887, 174346, 193651); 12 PS frames moved partial → detected (complete lane now
+preferred); 19 frames moved detected → partial for `lane_too_small`, all very wide pre-game / half-time /
+full-time shots (checked by eye on 8 of them). Totals: BK 76 detected + 23 partial, PS 77 + 11.
+
+Against the ground truth:
+
+| | Before fixes | After fixes |
+|---|---|---|
+| Clicked lane detected as complete (of 26 visible) | 21 | 23 |
+| … within 10 px | 18 | 19 |
+| … median / worst max-corner error | 6.9 / 77 px | 7.0 / 16 px |
+| Trusted detections on "not visible" frames | 1 | 0 |
+
+The wide shots PS 129704 / 130910 / 134530 now return both lanes; the clicked one scores 9.0 / 10.4 /
+16.0 px. BK 119040 (77 px) is now `partial`. Still over 10 px: BK 53093 (10.3), PS 130910 (10.4),
+PS 83855 (14.4), PS 134530 (16.0); lane size does not separate them from good detections (shortest
+sides 96–179 px), so the size threshold was not raised. Untrusted (`partial`) but wrong: BK 51975 (baseline
+corners 300–400 px off) and the non-lane frames PS 40419 / 124877 — earlier only the largest candidate was
+tried, now a smaller one can pass as `partial`.
+
+## Known issues
+
+1. A few trusted lanes are 10–16 px off, mostly at the near baseline corner.
+2. Heavily occluded lanes are rejected as ambiguous (PS 79029, 103160).
+3. Ground truth is small (26 visible lanes) and was looked at while fixing; a held-out set is needed.
 
 ## Next stage
 

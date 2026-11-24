@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 
 from courtvision.geometry import corner_errors  # noqa: E402
 from courtvision.rbl.annotate import load_ground_truth, write_annotation_page  # noqa: E402
-from courtvision.rbl.lane_detect import detect_lane  # noqa: E402
+from courtvision.rbl.lane_detect import detect_lane, detect_lanes  # noqa: E402
 from courtvision.rbl.venues import RBL_DATA, VENUES  # noqa: E402
 from courtvision.rbl.video import extract_frames, frame_index_of, sample_frame_indices  # noqa: E402
 from courtvision.viz import draw_polygon  # noqa: E402
@@ -70,10 +70,15 @@ def score(df, gt):
         r = df[(df.venue == venue) & (df.frame == frame)]
         assert len(r) == 1, f"{venue}/{frame} not in detections"
         r = r.iloc[0]
-        rec = {"venue": venue, "frame": frame, "gt_visible": pts is not None, "status": r.status}
-        if pts is not None and r.status != "none":
-            e, mean, mx = corner_errors(json.loads(r.corners), pts)
-            rec.update(mean_err_px=round(mean, 2), max_err_px=round(mx, 2), corner_err_px=e.round(2).tolist())
+        rec = {"venue": venue, "frame": frame, "gt_visible": pts is not None, "status": r.status,
+               "n_lanes": r.n_lanes}
+        lanes = json.loads(r.all_lanes)
+        if pts is not None and lanes:
+            # Wide shots show both lanes: score the detected lane at the clicked one (nearest centre).
+            i = int(np.argmin([np.linalg.norm(np.mean(x["corners"], 0) - np.mean(pts, 0)) for x in lanes]))
+            e, mean, mx = corner_errors(lanes[i]["corners"], pts)
+            rec.update(matched_lane=i, matched_status=lanes[i]["status"], mean_err_px=round(mean, 2),
+                       max_err_px=round(mx, 2), corner_err_px=e.round(2).tolist())
         rows.append(rec)
     return pd.DataFrame(rows)
 
@@ -93,11 +98,14 @@ def main():
         for p in paths:
             idx = frame_index_of(p)
             frames[idx] = cv2.imread(str(p))
-            d = detect_lane(frames[idx], venue)
+            lanes = detect_lanes(frames[idx], venue)
+            d = lanes[0] if lanes else detect_lane(frames[idx], venue)  # the latter only for failure reasons
             rows.append({"venue": venue.name, "frame": idx, "time_s": round(idx / 30.0, 1), "status": d.status,
                          "failures": ";".join(d.failures),
                          "corners": None if d.corners is None else np.round(d.corners, 1).tolist(),
-                         "metrics": d.metrics})
+                         "metrics": d.metrics, "n_lanes": len(lanes),
+                         "all_lanes": [{"status": x.status, "corners": np.round(x.corners, 1).tolist()}
+                                       for x in lanes]})
         contact_sheets(venue, rows, frames, RBL_DATA / "eval")
         if venue.name not in gt_frames:  # picked once, then frozen so detector changes cannot move them
             gt_frames[venue.name] = pick_gt(rows, rng)
@@ -109,6 +117,7 @@ def main():
     df = pd.DataFrame(all_rows)
     df["corners"] = df.corners.map(lambda c: None if c is None else json.dumps(c))
     df["metrics"] = df.metrics.map(json.dumps)
+    df["all_lanes"] = df.all_lanes.map(json.dumps)
     df.to_csv(OUT / "lane_detections.csv", index=False)
     gt_file.write_text(json.dumps(gt_frames, indent=1))
     page = write_annotation_page(gt_items, RBL_DATA / "rbl_lane_ground_truth.html")
@@ -118,13 +127,16 @@ def main():
         s = score(df, load_ground_truth(args.gt))
         s.to_csv(OUT / "lane_ground_truth_scores.csv", index=False)
         vis = s[s.gt_visible]
-        hit = vis[vis.status != "none"]
-        print(f"\nGT frames: {len(s)}, lane visible in {len(vis)}; detected (any) in {len(hit)}")
-        if len(hit):
-            print(f"corner error mean {hit.mean_err_px.mean():.2f} px, max-corner median {hit.max_err_px.median():.2f} px, "
-                  f"worst {hit.max_err_px.max():.2f} px; within 10 px: {(hit.max_err_px <= 10).sum()} / {len(hit)}")
-        fp = s[~s.gt_visible & (s.status != "none")]
-        print(f"detections on frames annotated 'not visible': {len(fp)}")
+        hit = vis[vis.n_lanes > 0]
+        full = hit[hit.matched_status == "detected"]
+        print(f"\nGT frames: {len(s)}, lane visible in {len(vis)}; a lane detected in {len(hit)}, "
+              f"the clicked lane as complete ('detected') in {len(full)}")
+        if len(full):
+            print(f"complete detections: max-corner median {full.max_err_px.median():.2f} px, worst "
+                  f"{full.max_err_px.max():.2f} px; within 10 px: {(full.max_err_px <= 10).sum()} / {len(full)}")
+        fp = s[~s.gt_visible & (s.n_lanes > 0)]
+        print(f"lanes on frames annotated 'not visible': {len(fp)} "
+              f"({(fp.status == 'detected').sum()} trusted as 'detected')")
         print(s.to_string(index=False))
 
 

@@ -8,11 +8,14 @@ rectangle (4.9 x 5.8 m) on light wood, so it is found by colour, then fitted as 
 2. For each large connected component (plus nearby pieces when a player splits the lane): convex
    hull -> 4-vertex polygon -> refit each side as the dominant line (RANSAC) among the boundary pixels
    near it -> corners = intersections of adjacent sides.
-3. Keep the best plausible quadrilateral (convex, filled, sensible side ratios and angles).
+3. Keep plausible quadrilaterals (convex, filled, sensible size, side ratios and angles).
 4. Orientation: wood floor lies just outside the free-throw line and both lane lines, never outside
-   the baseline (out-of-bounds colour differs per venue end, so it is not used). The baseline is the
-   side with the least wood outside it; the side opposite must be mostly wood. The upper lane line is
-   the remaining side with the smaller image y.
+   the baseline (out-of-bounds colour differs per venue end, so it is not used). The baseline /
+   free-throw pair is the opposite pair with the clearly larger wood contrast; the baseline is its
+   low-wood side. At least one lane line must have wood beside it (the lane lies inside the court).
+   The upper lane line is the remaining side with the smaller image y.
+5. Status "partial" (corners not trusted) if the lane touches the frame or an overlay, or is too small.
+   `detect_lanes` returns every lane (both ends in wide shots), complete ones first.
 
 Corners are returned in the package's LANE_CORNER_ORDER (baseline_lower, baseline_upper, ft_upper,
 ft_lower) and are corners of the *painted area* (inner edge of the white boundary line).
@@ -51,6 +54,8 @@ class LaneDetectParams:
     max_baseline_wood: float = 0.25  # the baseline side has (almost) no wood outside it
     min_pair_contrast: float = 0.3   # wood contrast between baseline and free-throw sides
     min_pair_margin: float = 0.15    # ... must clearly exceed the contrast between the lane lines
+    min_laneline_wood: float = 0.4   # wood beside at least one lane line (lane lies inside the court)
+    min_trusted_side_px: float = 80.0  # shorter sides -> corners reported but status "partial"
 
 
 @dataclass
@@ -247,13 +252,37 @@ def _fit_region(region, params: LaneDetectParams):
     return refit, fails, met
 
 
+def _quad_iou(a, b) -> float:
+    a32, b32 = np.asarray(a, np.float32), np.asarray(b, np.float32)
+    inter, _ = cv2.intersectConvexConvex(a32, b32)
+    union = abs(cv2.contourArea(a32)) + abs(cv2.contourArea(b32)) - inter
+    return float(inter / union) if union > 0 else 0.0
+
+
+def detect_lanes(frame, venue: Venue, params: LaneDetectParams = LaneDetectParams()) -> list[LaneDetection]:
+    """Every lane found in the frame (wide shots show both ends), best first: complete lanes before
+    partial or small ones, then by size x fill. Empty list if none."""
+    return _detect_all(frame, venue, params)[0]
+
+
 def detect_lane(frame, venue: Venue, params: LaneDetectParams = LaneDetectParams()) -> LaneDetection:
+    """The best lane in the frame (see detect_lanes), or status "none" with the failure reasons."""
+    lanes, failures = _detect_all(frame, venue, params)
+    return lanes[0] if lanes else LaneDetection("none", None, failures, {})
+
+
+def _detect_all(frame, venue: Venue, params: LaneDetectParams):
+    """(lanes best first, failure reasons if no lane was found)."""
     h, w = frame.shape[:2]
     mask = lane_mask(frame, venue, params)
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     areas = stats[:, cv2.CC_STAT_AREA]
     piece_min = params.min_piece_frac * w * h
-    best, best_score, reasons = None, -1.0, {}
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    wood = np.zeros((h, w), np.uint8)
+    for lo, hi in venue.wood_hsv:
+        wood |= colour_mask(hsv, lo, hi)
+    found = []
     for k in range(1, n):
         if not params.min_area_frac * w * h <= areas[k] <= params.max_area_frac * w * h:
             continue
@@ -269,28 +298,34 @@ def detect_lane(frame, venue: Venue, params: LaneDetectParams = LaneDetectParams
             if not f2 and (fails or m2["quad_area_px"] * m2["fill"] > met["quad_area_px"] * met["fill"]):
                 region, quad, fails, met = trial, q2, f2, m2
         if fails:
-            reasons[k] = fails
+            found.append(LaneDetection("none", None, fails, met))
             continue
         met["pieces"] = int(len(np.unique(labels[region > 0])))
-        score = met["quad_area_px"] * met["fill"]
-        if score > best_score:
-            best, best_score = (quad, region, met), score
+        found.append(_orient(quad, region, met, wood, frame.shape, venue, params))
 
-    if best is None:
-        fails = sorted({f for r in reasons.values() for f in r}) or ["no_component"]
-        return LaneDetection("none", None, fails, {"n_components": n - 1})
+    lanes = [d for d in found if d.status != "none"]
+    lanes.sort(key=lambda d: (d.status != "detected", -d.metrics["quad_area_px"] * d.metrics["fill"]))
+    kept = []  # seeds that merged the same pieces give the same lane: keep the best of overlapping ones
+    for d in lanes:
+        if all(_quad_iou(d.corners, o.corners) < 0.3 for o in kept):
+            kept.append(d)
+    failures = [] if kept else (sorted({f for d in found for f in d.failures}) or ["no_component"])
+    return kept, failures
 
-    quad, comp, met = best
+
+def _orient(quad, region, met, wood, shape, venue: Venue, params: LaneDetectParams) -> LaneDetection:
+    """Name the corners of a fitted quad and decide its status."""
     # Orientation: wood lies outside the free-throw line and both lane lines, never outside the baseline.
-    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    wood = np.zeros(frame.shape[:2], np.uint8)
-    for lo, hi in venue.wood_hsv:
-        wood |= colour_mask(hsv, lo, hi)
     wf = _outside_fractions(quad, wood, params)
     met["outside_wood"] = [None if np.isnan(x) else round(float(x), 2) for x in wf]
     b = _baseline_side(wf, params)
     if b is None:
         return LaneDetection("none", None, ["orientation_unclear"], met)
+    # A real lane lies inside the court: wood beside at least one lane line (both may be occluded by
+    # players only rarely). Rejects lane-coloured strips, lettering and clothing with wood on one side.
+    lane_line_wood = wf[[(b + 1) % 4, (b + 3) % 4]]
+    if not np.nanmax(lane_line_wood, initial=-1.0) >= params.min_laneline_wood:
+        return LaneDetection("none", None, ["no_wood_beside_lane_lines"], met)
 
     # Side b runs corner b -> b+1. Its neighbours are the lane lines; the FT line is side b+2.
     s_prev, s_next = (b - 1) % 4, (b + 1) % 4
@@ -300,10 +335,14 @@ def detect_lane(frame, venue: Venue, params: LaneDetectParams = LaneDetectParams
     corners = np.array([_shared(quad, b, lower), _shared(quad, b, upper),
                         _shared(quad, ft, upper), _shared(quad, ft, lower)])
 
-    partial = (_near_excluded(corners, frame.shape, venue.overlays, params.border_margin_px)
-               or _touches_excluded(comp, frame.shape, venue.overlays, params.border_margin_px))
-    return LaneDetection("partial" if partial else "detected", corners,
-                         ["touches_frame_or_overlay"] if partial else [], met)
+    fails = []
+    if (_near_excluded(corners, shape, venue.overlays, params.border_margin_px)
+            or _touches_excluded(region, shape, venue.overlays, params.border_margin_px)):
+        fails.append("touches_frame_or_overlay")
+    # Short sides leave few boundary pixels for the side fits: corners are found but not trusted.
+    if met["min_side_px"] < params.min_trusted_side_px:
+        fails.append("lane_too_small")
+    return LaneDetection("partial" if fails else "detected", corners, fails, met)
 
 
 def _shared(quad, s1, s2) -> np.ndarray:
