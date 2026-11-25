@@ -132,6 +132,14 @@ def floor_mask(frame, params: LineLaneParams = LineLaneParams()) -> np.ndarray:
     big = np.isin(lab2, np.flatnonzero(st2[:, cv2.CC_STAT_AREA] >= params.smooth_min_area_frac * v.size)[1:])
     g = params.smooth_grow_px
     near = cv2.dilate(big.astype(np.uint8), np.ones((g, g), np.uint8))
+    # A boundary line between the floor and a surround of another colour (a coloured apron, painted art)
+    # has a textured band on both sides: the smooth test is blind up to a window width from each edge of
+    # the line, so the line can be further than smooth_grow_px from any smooth pixel. It still borders the
+    # floor itself on one side, so pixels within that reach of the floor's own smooth pixels are kept too.
+    # Walls and crowd only get the tighter margin above.
+    r = 2 * params.floor_win_px - 1
+    floor_core = ((lab == k) & (floorish > 0)).astype(np.uint8)
+    near |= cv2.dilate(floor_core, np.ones((r, r), np.uint8))
     out[near == 0] = 0
     return out
 
