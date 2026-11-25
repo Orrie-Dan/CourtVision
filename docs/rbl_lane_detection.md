@@ -7,6 +7,56 @@ Target footage: Rwanda Basketball League playoff broadcasts by OSN (Okapi Sports
 | `bk_arena` | Patriots vs REG BBC, 2026-08-05, BK Arena | YouTube `VYEK0nB0Gds`, 124 min, 720p |
 | `petit_stade` | APR BBC vs RSSB Tigers (G5), 2026-08-14, Petit Stade | YouTube `kAj-de7qp5Q`, 134 min, 720p |
 
+Held-out games (never looked at while tuning; `scripts/rbl_heldout_eval.py`):
+
+| Key | Game | Video |
+|---|---|---|
+| `bk_arena_20260717` | Patriots vs APR BBC, 2026-07-17, BK Arena | YouTube `jYNyM1uYQcg` |
+| `petit_stade_20260724` | RSSB Tigers vs APR BBC, 2026-07-24, Petit Stade | YouTube `aLmH5p3syZI` |
+
+## Current status (2026-11-25)
+
+The current detector is the **white-line detector** (`courtvision/line_lane_detect.py`). It needs no
+per-venue settings. The colour detector described further down (`courtvision/rbl/lane_detect.py`, per-venue
+colour ranges and overlay boxes) has been replaced and is kept for reference.
+
+**Method.** White-line mask (top-hat of V, low saturation, limited to the floor and the lines right beside
+it) → Hough lines, merged and refit → every quadrilateral of two roughly opposite lines and two lines crossing
+them whose sides are covered by white pixels → for each such quad and each choice of baseline side, the
+homography from the FIBA lane (`fiba_court.py`) projects the whole half-court model (lane, free-throw
+semicircle, no-charge arc, baseline, 3-point line). Score = metres of model line that land on white pixels,
+minus white found just beside the lines. Lanes scoring at least 22 m are returned, best first. A second lane
+is kept only if it sits where the first lane's homography puts the far end. Broadcast graphics are found
+automatically for each video (`overlays.py`). A lane is `partial` (not trusted) if a corner is outside the
+frame or under a graphic, or its shortest side is < 80 px.
+
+Note: the homography comes only from the 4 lane corners. The rest of the model only picks between candidate
+quads; it does not refine the fit.
+
+**In-sample** (the same 50 GT frames as the colour detector, `results/rbl/stage1/rbl_lane_ground_truth.json`;
+figures from commit 5f87d0d): BK Arena 15/16 visible lanes found, Petit Stade 8/10, worst max-corner error
+4.7 px, 0 lanes on the 24 frames with no lane visible. `results/rbl/lines/` still holds the run from before
+that commit (14/16, 6/10).
+
+**Held-out** (2 games, 50 frames drawn before the detector ran, 29 with the lane visible;
+`results/rbl/heldout/heldout_scores.csv`). These were checked once and not used to choose parameters:
+
+| | Held-out |
+|---|---|
+| Visible lanes with a returned lane | 27 / 29 (missed: BK 74662, PS 135855) |
+| … nearest returned lane within 10 px | 27 / 27; median max-corner 2.6 px, worst 8.4 px |
+| Top lane trusted (`detected`) | 24, all within 10 px; median 2.5 px |
+| Lanes on the 21 "not visible" frames | 3: BK 43767, BK 161168 (`partial`), PS 184502 (**trusted**, score 23.6 m, just above the 22 m threshold) |
+
+A `smooth_grow_px` of 41 (picked in-sample) was tried once on the held-out set and not adopted
+(`heldout_scores_smooth41.csv`): it found 26/29 lanes, but two good lanes got worse (10–18 px).
+
+**Open issues.**
+1. One trusted false lane on held-out frames (PS 184502), scored just above the threshold.
+2. Two visible lanes missed on held-out frames (BK 74662, PS 135855); not yet inspected.
+3. Corner accuracy is only measured at the lane. Mapping accuracy elsewhere on the court, and how many
+   live-play frames get a trusted lane at all, are covered in `docs/rbl_mapping_check.md`.
+
 ## Footage survey (2026-11-24)
 
 - Multi-camera broadcast. The main game camera (high, on one sideline, panning between halves, moderate
@@ -19,7 +69,7 @@ Target footage: Rwanda Basketball League playoff broadcasts by OSN (Okapi Sports
 - Consequence: calibrate each frame independently from the painted lane instead of propagating; the
   frame-to-frame drift problem of Phase 3 does not arise.
 
-## Method (`courtvision/rbl/lane_detect.py`)
+## Colour detector (superseded) — method (`courtvision/rbl/lane_detect.py`)
 
 Colour mask per venue (`venues.py`) → speckle removal and gap closing → per component (merging pieces split
 by a player) convex hull → 4-gon → each side refit as the dominant RANSAC line among nearby boundary pixels
@@ -98,7 +148,7 @@ sides 96–179 px), so the size threshold was not raised. Untrusted (`partial`) 
 corners 300–400 px off) and the non-lane frames PS 40419 / 124877 — earlier only the largest candidate was
 tried, now a smaller one can pass as `partial`.
 
-## Known issues
+## Colour detector — known issues (at the time it was replaced)
 
 1. A few trusted lanes are 10–16 px off, mostly at the near baseline corner.
 2. Heavily occluded lanes are rejected as ambiguous (PS 79029, 103160).
@@ -106,5 +156,6 @@ tried, now a smaller one can pass as `partial`.
 
 ## Next stage
 
-Full FIBA court model fitted per frame from the lane corners plus baseline/sideline edges and the 3-point
-arc, so that coordinates stay accurate away from the lane.
+See `docs/rbl_mapping_check.md`. It measures coverage over continuous play and accuracy away from the lane,
+and those results decide between fitting the full court (baseline, sidelines, 3-point arc) and carrying the
+homography over time.

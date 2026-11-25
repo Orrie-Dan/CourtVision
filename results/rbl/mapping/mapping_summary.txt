@@ -1,0 +1,32 @@
+
+== bk_arena: 300 frames, every 2 s ==
+top lane: detected 178 (59%), partial 8, none 114
+detect time: median 5.9 s, p90 9.1 s, max 43.3 s
+gaps without a trusted lane: 33, median 4 s, longest 58 s
+                             group  frames  median_px  p90_px  median_m  p90_m  within_5px
+line                                                                                      
+centre_circle          independent     111      1.200   8.590     0.025  0.136       0.820
+centre_line            independent      46      7.495  37.885     0.092  0.543       0.391
+far_free_throw         independent       2     34.000  46.800     2.584  2.788       0.000
+far_lane               independent       2     43.750  48.750     2.936  3.136       0.000
+far_sideline           independent     172      2.350   4.090     0.112  0.178       0.953
+near_sideline          independent     172      2.900   5.680     0.050  0.098       0.866
+one_sideline           independent       6      4.000   4.500     0.164  0.198       1.000
+baseline_outside_lane    selection     178      0.000   0.000     0.000  0.000       0.978
+ft_circle                selection     178      0.000   1.000     0.000  0.012       0.978
+three_point              selection     178      1.000   2.000     0.017  0.036       0.972
+
+== petit_stade: 300 frames, every 2 s ==
+top lane: detected 107 (36%), partial 1, none 192
+detect time: median 6.0 s, p90 10.0 s, max 24.1 s
+gaps without a trusted lane: 26, median 8 s, longest 110 s
+                             group  frames  median_px  p90_px  median_m  p90_m  within_5px
+line                                                                                      
+centre_circle          independent      22        2.9   5.590     0.038  0.085       0.818
+centre_line            independent       7       14.8  24.096     0.183  0.282       0.286
+far_sideline           independent     100        4.0   5.000     0.168  0.189       0.960
+near_sideline          independent     100        2.0   8.899     0.022  0.093       0.850
+one_sideline           independent       7        4.0   8.634     0.163  0.195       0.857
+baseline_outside_lane    selection     107        1.0   2.320     0.014  0.044       0.972
+ft_circle                selection     106        0.0   1.000     0.000  0.018       1.000
+three_point              selection     107        4.2   5.000     0.071  0.090       0.907

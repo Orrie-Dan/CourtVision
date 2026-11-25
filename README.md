@@ -28,10 +28,13 @@ courtvision/            reusable package (imported by the notebook)
     video.py            frame sampling from the game videos
 scripts/rbl_lane_eval.py     sample frames, detect, build the ground-truth page, score (--detector colour|lines)
 scripts/rbl_heldout_eval.py  held-out RBL games: annotation page, then score the line detector
+scripts/rbl_mapping_check.py continuous play: trusted-lane coverage + homography error on lines the fit never uses
 notebooks/
   courtvision_phase3.ipynb   current notebook (run on Kaggle)
   archive/                   original Phase 3 notebook + handover, unmodified
 docs/phase3_calibration.md   conventions, findings, removed-code map, next stages
+docs/rbl_lane_detection.md   RBL lane detector: method, in-sample and held-out results
+docs/rbl_mapping_check.md    RBL coverage over continuous play and accuracy away from the lane
 tests/                       unit tests (no video frames needed)
 ```
 
@@ -53,6 +56,7 @@ Game videos go in `courtvision_data/rbl/` (not committed; file names in `courtvi
 .venv/Scripts/python scripts/rbl_lane_eval.py --gt rbl_lane_ground_truth.json   # score
 .venv/Scripts/python scripts/rbl_lane_eval.py --detector lines --gt results/rbl/stage1/rbl_lane_ground_truth.json
 .venv/Scripts/python scripts/rbl_heldout_eval.py [--gt rbl_heldout_ground_truth.json]   # held-out games
+.venv/Scripts/python scripts/rbl_mapping_check.py [--workers 10]   # coverage + accuracy away from the lane
 ```
 
 Held-out game videos go in `courtvision_data/rbl_heldout/` (file names in `scripts/rbl_heldout_eval.py`).
