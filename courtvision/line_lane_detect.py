@@ -24,7 +24,6 @@ import cv2
 import numpy as np
 
 from . import fiba_court as fc
-from .gating import is_convex_quad
 from .geometry import intersect, line_from_fit
 from .rbl.lane_detect import LaneDetection, _quad_iou
 
@@ -305,18 +304,46 @@ class _Scorer:
 
 
 def _side_support(hit, valid, p, q, step=2.0):
+    # Called ~10^4 times per frame on short arrays: written to avoid numpy's per-call overhead
+    # (linspace, norm, mean), with the same arithmetic as np.linspace / .mean().
     h, w = hit.shape
-    n = max(int(np.linalg.norm(q - p) / step), 2)
-    t = np.linspace(0.05, 0.95, n)
-    xy = np.round(p + np.outer(t, q - p)).astype(int)
-    inside = (xy[:, 0] >= 0) & (xy[:, 0] < w) & (xy[:, 1] >= 0) & (xy[:, 1] < h)
-    if inside.mean() < 0.3:
+    dx, dy = float(q[0] - p[0]), float(q[1] - p[1])
+    n = max(int(np.sqrt(dx * dx + dy * dy) / step), 2)
+    t = np.arange(n) * (0.9 / (n - 1)) + 0.05
+    t[-1] = 0.95
+    x = np.round(p[0] + t * dx).astype(int)
+    y = np.round(p[1] + t * dy).astype(int)
+    inside = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+    if np.count_nonzero(inside) / n < 0.3:
         return None
-    xy = xy[inside]
-    ok = valid[xy[:, 1], xy[:, 0]]
-    if ok.sum() < 3:
+    x, y = x[inside], y[inside]
+    ok = valid[y, x]
+    n_ok = np.count_nonzero(ok)
+    if n_ok < 3:
         return None
-    return float(hit[xy[ok, 1], xy[ok, 0]].mean())
+    return np.count_nonzero(hit[y[ok], x[ok]]) / n_ok
+
+
+def _quad_ok(p0, p1, p2, p3, min_side, min_area) -> bool:
+    """Convex (all edge cross products one sign), every side >= min_side, area >= min_area. Same tests as
+    gating.is_convex_quad plus the side and area limits, in plain floats: this runs for every candidate quad
+    (tens of thousands per frame), where numpy's per-call overhead on 4 points dominated the detector."""
+    e0x, e0y = p1[0] - p0[0], p1[1] - p0[1]
+    e1x, e1y = p2[0] - p1[0], p2[1] - p1[1]
+    e2x, e2y = p3[0] - p2[0], p3[1] - p2[1]
+    e3x, e3y = p0[0] - p3[0], p0[1] - p3[1]
+    c0 = e0x * e1y - e0y * e1x
+    c1 = e1x * e2y - e1y * e2x
+    c2 = e2x * e3y - e2y * e3x
+    c3 = e3x * e0y - e3y * e0x
+    if not ((c0 > 0 and c1 > 0 and c2 > 0 and c3 > 0) or (c0 < 0 and c1 < 0 and c2 < 0 and c3 < 0)):
+        return False
+    m2 = min_side * min_side
+    if min(e0x * e0x + e0y * e0y, e1x * e1x + e1y * e1y, e2x * e2x + e2y * e2y, e3x * e3x + e3y * e3y) < m2:
+        return False
+    area = 0.5 * abs(p0[0] * p1[1] - p1[0] * p0[1] + p1[0] * p2[1] - p2[0] * p1[1]
+                     + p2[0] * p3[1] - p3[0] * p2[1] + p3[0] * p0[1] - p0[0] * p3[1])
+    return area >= max(min_area, 1.0)
 
 
 def _candidate_quads(lines, scorer: _Scorer, params: LineLaneParams):
@@ -337,6 +364,8 @@ def _candidate_quads(lines, scorer: _Scorer, params: LineLaneParams):
                     continue
                 if -s <= pt[0] <= w - 1 + s and -s <= pt[1] <= h - 1 + s:
                     pts[(i, j)] = pts[(j, i)] = pt
+    fpts = {k: (float(v[0]), float(v[1])) for k, v in pts.items()}
+    min_side, min_area = params.min_side_px, params.min_quad_area_px
     support = {}
 
     def side_ok(k, a, b):  # side on line k between its crossings with lines a and b
@@ -355,14 +384,11 @@ def _candidate_quads(lines, scorer: _Scorer, params: LineLaneParams):
                 for d in crossers[ci + 1:]:
                     if min(c, d) < a or _angle_diff(ang[c], ang[d]) > opp:
                         continue  # each quad once: the pair holding the smallest line index is (a, b)
-                    q = np.array([pts[(a, c)], pts[(c, b)], pts[(b, d)], pts[(d, a)]])
-                    if not is_convex_quad(q):
-                        continue
-                    sides = np.linalg.norm(np.roll(q, -1, axis=0) - q, axis=1)
-                    if sides.min() < params.min_side_px or abs(cv2.contourArea(q.astype(np.float32))) < params.min_quad_area_px:
+                    if not _quad_ok(fpts[(a, c)], fpts[(c, b)], fpts[(b, d)], fpts[(d, a)], min_side, min_area):
                         continue
                     if not (side_ok(c, a, b) and side_ok(b, c, d) and side_ok(d, b, a) and side_ok(a, d, c)):
                         continue
+                    q = np.array([pts[(a, c)], pts[(c, b)], pts[(b, d)], pts[(d, a)]])
                     yield q, (lines[c], lines[b], lines[d], lines[a])
 
 

@@ -125,3 +125,22 @@ def test_no_court_no_lane():
     rng = np.random.default_rng(0)
     img = rng.integers(0, 255, (H_IMG, W, 3), dtype=np.uint8)
     assert detect_lanes(img) == []
+
+
+def test_quad_ok_matches_numpy_checks():
+    """_quad_ok (plain floats, for speed) must accept exactly the quads the original numpy checks did."""
+    from courtvision.gating import is_convex_quad
+    from courtvision.line_lane_detect import _quad_ok
+    rng = np.random.default_rng(0)
+    min_side, min_area = 20.0, 2500.0
+    n_ok = 0
+    for _ in range(20000):
+        q = rng.uniform(-150, 1430, (4, 2)) if rng.random() < 0.5 else \
+            np.array([640, 360]) + rng.uniform(-80, 80, (4, 2))  # small quads near the limits
+        sides = np.linalg.norm(np.roll(q, -1, axis=0) - q, axis=1)
+        want = bool(is_convex_quad(q) and sides.min() >= min_side
+                    and abs(cv2.contourArea(q.astype(np.float32))) >= min_area)
+        got = _quad_ok(*[tuple(map(float, p)) for p in q], min_side, min_area)
+        assert got == want, q
+        n_ok += want
+    assert 500 < n_ok < 19500  # both outcomes exercised
