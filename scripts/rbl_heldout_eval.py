@@ -11,6 +11,7 @@ courtvision_data/rbl_heldout/ (not committed).
 import argparse
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -21,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from courtvision.geometry import corner_errors  # noqa: E402
-from courtvision.line_lane_detect import detect_lanes  # noqa: E402
+from courtvision.line_lane_detect import LineLaneParams, detect_lanes  # noqa: E402
 from courtvision.overlays import overlay_mask_for_video  # noqa: E402
 from courtvision.rbl.annotate import load_ground_truth, write_annotation_page  # noqa: E402
 from courtvision.rbl.video import extract_frames, frame_index_of, sample_frame_indices  # noqa: E402
@@ -51,7 +52,10 @@ def sample(key):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gt", type=Path, help="ground-truth JSON downloaded from the annotation page")
+    ap.add_argument("--smooth-grow", type=int, help="override LineLaneParams.smooth_grow_px (experiments)")
     args = ap.parse_args()
+    params = LineLaneParams() if args.smooth_grow is None else replace(LineLaneParams(), smooth_grow_px=args.smooth_grow)
+    out_csv = OUT / ("heldout_scores.csv" if args.smooth_grow is None else f"heldout_scores_smooth{args.smooth_grow}.csv")
     OUT.mkdir(parents=True, exist_ok=True)
     gt_file = OUT / "gt_frames.json"
     rng = np.random.default_rng(20261125)
@@ -74,7 +78,7 @@ def main():
         overlays = overlay_mask_for_video(DATA / GAMES[key])
         for f in gt_frames[key]:
             pts = gt[(key, f)]
-            lanes = detect_lanes(cv2.imread(str(samples[key][f])), overlays)
+            lanes = detect_lanes(cv2.imread(str(samples[key][f])), overlays, params)
             top = lanes[0] if lanes else None
             rec = {"game": key, "frame": f, "gt_visible": pts is not None, "n_lanes": len(lanes),
                    "status": top.status if top else "none", "score_m": top.metrics["score_m"] if top else None,
@@ -83,15 +87,26 @@ def main():
             if pts is not None and top is not None:
                 e, mean, mx = corner_errors(top.corners, pts)  # the top lane, not the nearest: no help from GT
                 rec.update(mean_err_px=round(mean, 2), max_err_px=round(mx, 2), corner_err_px=e.round(2).tolist())
+                # Wide shots show both lanes and the annotator clicks one of them: also score the returned
+                # lane nearest the clicked one (the stage-1 rule), so a correct far-end lane ranked first
+                # is not counted as a ~1000 px error.
+                i = int(np.argmin([np.linalg.norm(d.corners.mean(0) - np.mean(pts, 0)) for d in lanes]))
+                _, nmean, nmx = corner_errors(lanes[i].corners, pts)
+                rec.update(nearest_lane=i, nearest_status=lanes[i].status, nearest_max_err_px=round(nmx, 2))
             rows.append(rec)
     s = pd.DataFrame(rows)
-    s.to_csv(OUT / "heldout_scores.csv", index=False)
+    s.to_csv(out_csv, index=False)
     vis = s[s.gt_visible]
     trusted = vis[vis.status == "detected"]
     print(f"GT frames: {len(s)}, lane visible in {len(vis)}; top lane trusted ('detected') in {len(trusted)}")
     if len(trusted):
         print(f"trusted: within 10 px {(trusted.max_err_px <= 10).sum()} / {len(trusted)}, median max-corner "
               f"{trusted.max_err_px.median():.2f} px, worst {trusted.max_err_px.max():.2f} px")
+    near = vis[vis.n_lanes > 0]
+    if len(near):
+        print(f"nearest returned lane (stage-1 rule): found in {len(near)} / {len(vis)}, within 10 px "
+              f"{(near.nearest_max_err_px <= 10).sum()}, median max-corner {near.nearest_max_err_px.median():.2f} px, "
+              f"worst {near.nearest_max_err_px.max():.2f} px")
     fp = s[~s.gt_visible & (s.n_lanes > 0)]
     print(f"lanes on frames annotated 'not visible': {len(fp)} ({(fp.status == 'detected').sum()} trusted)")
     print(s.drop(columns="all_lanes").to_string(index=False))
