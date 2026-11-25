@@ -56,20 +56,21 @@ function undo(){const p=ans[frames[i].key];if(p===null)delete ans[frames[i].key]
 function skip(){ans[frames[i].key]=null;go(1);}
 function dl(){const out={};for(const f of frames){const p=ans[f.key];if(p===null||(Array.isArray(p)&&p.length===4))out[f.key]=p;}
  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(out,null,1)],{type:"application/json"}));
- a.download="rbl_lane_ground_truth.json";a.click();}
+ a.download="__DOWNLOAD__";a.click();}
 show();
 </script></body></html>"""
 
 
-def write_annotation_page(items, out_path) -> Path:
-    """items: iterable of (key, BGR frame). Frames are embedded as JPEG (quality 95)."""
+def write_annotation_page(items, out_path, download_name: str = "rbl_lane_ground_truth.json") -> Path:
+    """items: iterable of (key, BGR frame). Frames are embedded as JPEG (quality 95). The page saves the
+    answers as `download_name`."""
     frames = []
     for key, frame in items:
         assert frame.shape[:2] == (720, 1280), "the page assumes 1280x720 frames"
         ok, jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
         assert ok
         frames.append({"key": key, "img": base64.b64encode(jpg.tobytes()).decode("ascii")})
-    html = _TEMPLATE.replace("__FRAMES__", json.dumps(frames)).replace("__LABELS__", json.dumps(CORNER_LABELS))
+    html = _TEMPLATE.replace("__FRAMES__", json.dumps(frames)).replace("__LABELS__", json.dumps(CORNER_LABELS)).replace("__DOWNLOAD__", download_name)
     out_path = Path(out_path)
     out_path.write_text(html, encoding="utf-8")
     return out_path

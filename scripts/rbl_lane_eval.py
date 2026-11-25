@@ -3,9 +3,11 @@ and score detections against ground truth once it exists.
 
     python scripts/rbl_lane_eval.py                 # sample + detect + sheets + annotation page
     python scripts/rbl_lane_eval.py --gt FILE.json  # also score against the annotated ground truth
+    python scripts/rbl_lane_eval.py --detector lines --gt FILE.json   # white-line detector instead (uses no
+                                                                      # per-venue settings; graphics found per video)
 
 Frames, contact sheets and the annotation page go to courtvision_data/rbl/ (not committed);
-the detection CSV and the scored summary go to results/rbl/stage1/.
+the detection CSV and the scored summary go to results/rbl/stage1/ (colour) or results/rbl/lines/ (lines).
 """
 import argparse
 import json
@@ -21,14 +23,17 @@ sys.path.insert(0, str(ROOT))
 
 from courtvision.geometry import corner_errors  # noqa: E402
 from courtvision.rbl.annotate import load_ground_truth, write_annotation_page  # noqa: E402
-from courtvision.rbl.lane_detect import detect_lane, detect_lanes  # noqa: E402
+from courtvision import line_lane_detect  # noqa: E402
+from courtvision.overlays import overlay_mask_for_video  # noqa: E402
+from courtvision.rbl import lane_detect  # noqa: E402
 from courtvision.rbl.venues import RBL_DATA, VENUES  # noqa: E402
 from courtvision.rbl.video import extract_frames, frame_index_of, sample_frame_indices  # noqa: E402
 from courtvision.viz import draw_polygon  # noqa: E402
 
 N_SAMPLES = 200
 GT_PER_VENUE = 25          # uniform over the sampled frames; close-ups are marked "not visible"
-OUT = ROOT / "results" / "rbl" / "stage1"
+STAGE1 = ROOT / "results" / "rbl" / "stage1"   # frozen ground-truth frame list lives here
+OUT_DIRS = {"colour": STAGE1, "lines": ROOT / "results" / "rbl" / "lines"}
 COLOURS = {"detected": (0, 255, 0), "partial": (0, 200, 255)}
 
 
@@ -86,27 +91,38 @@ def score(df, gt):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gt", type=Path, help="ground-truth JSON downloaded from the annotation page")
+    ap.add_argument("--detector", choices=list(OUT_DIRS), default="colour",
+                    help="colour: painted-lane colour per venue; lines: white court lines, no per-venue colours")
     args = ap.parse_args()
+    OUT = OUT_DIRS[args.detector]
     OUT.mkdir(parents=True, exist_ok=True)
+    sheets_dir = RBL_DATA / ("eval" if args.detector == "colour" else f"eval_{args.detector}")
     rng = np.random.default_rng(20261124)
     all_rows, gt_items = [], []
-    gt_file = OUT / "gt_frames.json"
+    gt_file = STAGE1 / "gt_frames.json"
     gt_frames = json.loads(gt_file.read_text()) if gt_file.exists() else {}
     for venue in VENUES.values():
         paths = sample(venue)
+        if args.detector == "lines":  # no per-venue input at all: graphics found from the video itself
+            auto_overlays = overlay_mask_for_video(venue.video_path)
         frames, rows = {}, []
         for p in paths:
             idx = frame_index_of(p)
             frames[idx] = cv2.imread(str(p))
-            lanes = detect_lanes(frames[idx], venue)
-            d = lanes[0] if lanes else detect_lane(frames[idx], venue)  # the latter only for failure reasons
+            if args.detector == "colour":
+                lanes = lane_detect.detect_lanes(frames[idx], venue)
+                d = lanes[0] if lanes else lane_detect.detect_lane(frames[idx], venue)  # for failure reasons
+            else:
+                ex = auto_overlays
+                lanes = line_lane_detect.detect_lanes(frames[idx], ex)
+                d = lanes[0] if lanes else line_lane_detect.detect_lane(frames[idx], ex)
             rows.append({"venue": venue.name, "frame": idx, "time_s": round(idx / 30.0, 1), "status": d.status,
                          "failures": ";".join(d.failures),
                          "corners": None if d.corners is None else np.round(d.corners, 1).tolist(),
                          "metrics": d.metrics, "n_lanes": len(lanes),
-                         "all_lanes": [{"status": x.status, "corners": np.round(x.corners, 1).tolist()}
-                                       for x in lanes]})
-        contact_sheets(venue, rows, frames, RBL_DATA / "eval")
+                         "all_lanes": [{"status": x.status, "corners": np.round(x.corners, 1).tolist(),
+                                        "score_m": x.metrics.get("score_m")} for x in lanes]})
+        contact_sheets(venue, rows, frames, sheets_dir)
         if venue.name not in gt_frames:  # picked once, then frozen so detector changes cannot move them
             gt_frames[venue.name] = pick_gt(rows, rng)
         gt_items += [(f"{venue.name}/{f}", frames[f]) for f in gt_frames[venue.name]]
@@ -121,7 +137,7 @@ def main():
     df.to_csv(OUT / "lane_detections.csv", index=False)
     gt_file.write_text(json.dumps(gt_frames, indent=1))
     page = write_annotation_page(gt_items, RBL_DATA / "rbl_lane_ground_truth.html")
-    print(f"detections -> {OUT / 'lane_detections.csv'}\nsheets -> {RBL_DATA / 'eval'}\nannotation page -> {page}")
+    print(f"detections -> {OUT / 'lane_detections.csv'}\nsheets -> {sheets_dir}\nannotation page -> {page}")
 
     if args.gt:
         s = score(df, load_ground_truth(args.gt))

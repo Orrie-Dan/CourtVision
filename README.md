@@ -18,12 +18,16 @@ courtvision/            reusable package (imported by the notebook)
   propagation.py        chained propagation (baseline)
   tracking.py           Phase 1-2 YOLO + ByteTrack (unchanged logic)
   viz.py                overlays and the landmark-selector page
-  rbl/                  Rwanda Basketball League broadcasts (FIBA courts): per-frame lane detection
-    venues.py           per-venue colour ranges and broadcast-overlay boxes (the only manual inputs)
-    lane_detect.py      painted-lane detection -> 4 corners, no propagation or manual seed
+  fiba_court.py         FIBA half-court line model (metres; line centrelines and painted-lane corners)
+  line_lane_detect.py   per-frame lane detection from the white court lines + FIBA model fit; no per-venue settings
+  overlays.py           broadcast graphics (score bug, logos) found automatically per video
+  rbl/                  Rwanda Basketball League broadcasts (FIBA courts)
+    venues.py           per-venue colour ranges and overlay boxes (used only by the colour detector)
+    lane_detect.py      colour detector: painted-lane colour -> 4 corners (superseded by line_lane_detect)
     annotate.py         one-page ground-truth tool (click 4 lane corners per frame)
     video.py            frame sampling from the game videos
-scripts/rbl_lane_eval.py     sample frames, detect, build the ground-truth page, score
+scripts/rbl_lane_eval.py     sample frames, detect, build the ground-truth page, score (--detector colour|lines)
+scripts/rbl_heldout_eval.py  held-out RBL games: annotation page, then score the line detector
 notebooks/
   courtvision_phase3.ipynb   current notebook (run on Kaggle)
   archive/                   original Phase 3 notebook + handover, unmodified
@@ -47,7 +51,11 @@ Game videos go in `courtvision_data/rbl/` (not committed; file names in `courtvi
 ```
 .venv/Scripts/python scripts/rbl_lane_eval.py                      # detect + contact sheets + ground-truth page
 .venv/Scripts/python scripts/rbl_lane_eval.py --gt rbl_lane_ground_truth.json   # score
+.venv/Scripts/python scripts/rbl_lane_eval.py --detector lines --gt results/rbl/stage1/rbl_lane_ground_truth.json
+.venv/Scripts/python scripts/rbl_heldout_eval.py [--gt rbl_heldout_ground_truth.json]   # held-out games
 ```
+
+Held-out game videos go in `courtvision_data/rbl_heldout/` (file names in `scripts/rbl_heldout_eval.py`).
 
 ## Local tests
 
