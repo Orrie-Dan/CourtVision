@@ -442,9 +442,10 @@ def _name_corners(img, H):
     return pc
 
 
-def detect_lanes(frame, exclude=None, params: LineLaneParams = LineLaneParams()) -> list[LaneDetection]:
-    """Every lane found (wide shots show both ends), best first; empty list if none."""
-    return _detect_all(frame, exclude, params)[0]
+def detect_lanes(frame, exclude=None, params: LineLaneParams = LineLaneParams(), mask=None) -> list[LaneDetection]:
+    """Every lane found (wide shots show both ends), best first; empty list if none. `mask`: a precomputed
+    white_line_mask(frame, exclude, params) (callers that already have it skip recomputing it)."""
+    return _detect_all(frame, exclude, params, mask)[0]
 
 
 def detect_lane(frame, exclude=None, params: LineLaneParams = LineLaneParams()) -> LaneDetection:
@@ -452,8 +453,9 @@ def detect_lane(frame, exclude=None, params: LineLaneParams = LineLaneParams()) 
     return lanes[0] if lanes else LaneDetection("none", None, failures, {})
 
 
-def _detect_all(frame, exclude, params: LineLaneParams):
-    mask = white_line_mask(frame, exclude, params)
+def _detect_all(frame, exclude, params: LineLaneParams, mask=None):
+    if mask is None:
+        mask = white_line_mask(frame, exclude, params)
     lines = extract_lines(mask, params)
     if len(lines) < 4:
         return [], ["too_few_lines"]

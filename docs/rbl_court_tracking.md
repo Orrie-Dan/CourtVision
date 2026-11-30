@@ -1,4 +1,4 @@
-# RBL — court tracking on continuous play (2026-11-28, reviewed 2026-11-30)
+# RBL — court tracking on continuous play (2026-11-28; backward fill added 2026-11-30)
 
 The mapping check (`docs/rbl_mapping_check.md`) found that the lane detector is accurate but misses about a
 quarter of main-camera frames, mostly mid-court transition views. `courtvision/court_tracker.py` carries the
@@ -16,6 +16,11 @@ court homography through those frames:
 4. **(Re)initialisation** from `detect_lanes` at the start, after a shot cut (HSV histogram correlation
    < 0.5) or after 3 consecutive failed refinements. The detected lane's homography must pass the same
    full-court refinement and acceptance, so a lane-shaped false detection must also fit the rest of the court.
+   While lost, detection runs on the first frame and then on every 3rd frame (`detect_every_lost`).
+5. **Backward fill** (added 2026-11-30, section below): while lost, each frame is kept compactly (line and
+   floor masks as packed bits, greyscale as lossless PNG, about 570 kB per frame, at most 300 frames). When
+   the court is found again, the tracker runs backwards through the kept frames with the same prior,
+   refinement and acceptance. A shot cut empties the buffer. These frames get status `tracked_back`.
 
 Script: `scripts/rbl_track_check.py`. Tables: `results/rbl/tracking/tracking_frames.csv` (one row per frame:
 status, reason, metrics, H) and `tracking_summary.txt`. Contact sheets are in `courtvision_data/rbl/tracking/`
@@ -34,7 +39,10 @@ status, reason, metrics, H) and `tracking_summary.txt`. Contact sheets are in `c
   detection was not used), the maximum distance between the tracker's projected lane corners and the
   detected corners.
 
-## Results
+## Results (forward-only tracker, 2026-11-28)
+
+The tables in this section are from the first version, before the backward fill. The section
+"Backward fill and detection cadence" below has the current numbers.
 
 | | BK Arena | Petit Stade |
 |---|---|---|
@@ -91,19 +99,47 @@ lost and waiting for a lane. Contact sheets of 48 randomly chosen no-homography 
 Cost is dominated by lane detection while lost (1,736 detection runs at Petit Stade, 877 at BK Arena).
 Tracked frames are fast. Most detection runs are on frames that are not court views at all.
 
+## Backward fill and detection cadence (2026-11-30)
+
+Same windows, same 5 fps, same chunking, default parameters; nothing was tuned on these results.
+`results/rbl/tracking/` now holds this run. The forward-only results are in git history (commit c69922d).
+
+| | BK Arena before → after | Petit Stade before → after |
+|---|---|---|
+| Frames with a homography | 71 % → **77 %** (2,132 → 2,319) | 43 % → **47 %** (1,281 → 1,418) |
+| … of which `tracked_back` | – → 237 | – → 147 |
+| Lane detection runs | 877 → **341** (−61 %) | 1,736 → **619** (−64 %) |
+| Mapping-check frames: lane only / tracker only | 0 / 38 → **0 / 59** | 0 / 23 → **0 / 35** |
+| Agreement, forward-tracked frames | median 2.9 px, p90 5.1 px (was 2.8 / 5.2) | median 5.6 px, p90 8.5 px (unchanged) |
+
+False trusted lanes: BK 46080 and 52680 are now backward-filled with the correct court, BK 47280 is
+tracked with the correct court, and PS 45660 still has no homography.
+
+- Backward-filled frames rarely coincide with a trusted lane (they come before the lane is found), so the
+  independent agreement check covers only 2 of them (2.6 and 2.8 px). **Accuracy was checked by eye
+  instead:** 18 random `tracked_back` frames per game, including BK 46080 and 52680, drawn at 640×360 with
+  the whole court. In all 36 the sidelines, centre line, centre circle, lanes and 3-point arcs lie on the
+  painted lines. This is a visual check at thumbnail scale, not a pixel measurement.
+- A few frames move from `tracked` to `tracked_back`. With detection on every 3rd lost frame, the lock can
+  come up to 2 frames later, and the backward fill covers those frames.
+- Time per frame is not comparable with the first run. Memory forced 4 workers instead of 10: with 10, the
+  first attempt ran out of RAM on this 7.6 GB machine. The count of detection runs is the like-for-like
+  speed measure. On the 4-worker run the mean was 1.2 s (BK) and 0.8 s (PS) per frame.
+- One chunk of the out-of-memory attempt ended 3 frames early because a video read failed silently. It
+  was rerun, and the script now raises an error on a failed read instead of ending the chunk.
+
 ## Conclusion and next step
 
 - **Tracking solves the accuracy side and most of the mid-court gap:** zero frames lost relative to the lane
   detector, 23–38 extra frames on the sampled set, and the false lanes are either rejected or overridden by
   the correct court.
-- **Remaining coverage gap:** shots that start at mid-court. Two fixes, cheapest first:
-  1. **Backward pass:** process each shot forward, then track backwards from the first lock to the shot
-     start. The video is processed offline, so this costs only the tracking. Upper bound measured above:
-     5–7 % of all frames.
-  2. **Full-court initialisation** from mid-court features (centre circle + sidelines + centre line) for shots
-     that never show a lane.
-- **Speed:** skip lane detection on frames that are clearly not court views (little floor in the floor mask),
-  and run detection every few frames while lost instead of on every frame.
+- **Backward fill (done 2026-11-30):** +6 points of coverage at BK Arena and +4 at Petit Stade, and 61–64 %
+  fewer lane-detection runs.
+- **Remaining coverage gap:** wide shots that never show a trusted lane. Next fix: **full-court
+  initialisation** from mid-court features (centre circle + sidelines + centre line).
+- **Speed:** a "no floor, skip detection" gate does not work. The floor mask covers 64–99 % of the frame even
+  on close-ups and scorer's-table shots (measured on 6 Petit Stade frames). Skipping non-court shots would
+  need a shot-type classifier.
 - Open checks:
   - **Held-out games:** run the same check before trusting the acceptance thresholds.
   - Main-camera coverage is by eye from thumbnails. A labelled shot-type set would make it exact.

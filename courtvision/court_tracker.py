@@ -16,10 +16,16 @@ frames, docs/rbl_mapping_check.md). Within one camera shot the court moves smoot
    the floor. Otherwise the frame has no homography.
 4. (Re)initialisation from `detect_lanes` at the start, after a shot cut or a lost track. The detected
    lane's homography is refined and accepted by the same full-court test, so a lane-shaped false
-   detection (backboard, centre-circle logo) must also fit the rest of the court.
+   detection (backboard, centre-circle logo) must also fit the rest of the court. While lost, detection
+   runs on the first frame and then every `detect_every_lost` frames (it is the expensive step).
+5. Backward fill: while lost, each frame's line mask, floor mask and greyscale image are kept (compactly)
+   until the next cut. When the court is found again, the tracker runs backwards from that frame through
+   the kept frames with the same prior + refinement + acceptance, so a shot that starts at mid-court and
+   only later shows a lane is covered from its start. Those frames are returned in `out["backfill"]`.
 
 Convention: H maps court metres (fiba_court frame) to image pixels.
 """
+from collections import deque
 from dataclasses import dataclass, field
 
 import cv2
@@ -29,7 +35,7 @@ from . import fiba_court as fc
 from .line_lane_detect import LineLaneParams, _camera_above_floor, detect_lanes, floor_mask, white_line_mask
 from .motion import MotionParams, estimate_motion
 
-TRACK_STATUSES = ("detected", "tracked", "none")
+TRACK_STATUSES = ("detected", "tracked", "tracked_back", "none")
 
 
 @dataclass(frozen=True)
@@ -49,6 +55,8 @@ class TrackParams:
     # Tracking
     cut_min_hist_corr: float = 0.5      # HSV histogram correlation with the previous frame below this = cut
     lost_after: int = 3                 # consecutive failures before the motion-carried prior is dropped
+    detect_every_lost: int = 3          # while lost, lane detection on every n-th frame (backfill covers the rest)
+    backfill_max: int = 300             # frames kept for the backward fill (~570 kB each at 720p); oldest dropped
     motion: MotionParams = field(default_factory=lambda: MotionParams(max_test_point_shift_px=400.0,
                                                                      min_inlier_ratio=0.3))
 
@@ -227,7 +235,10 @@ class CourtTracker:
 
     Returns a dict: status ("detected": (re)initialised from a lane detection; "tracked": carried from
     the previous frame and refined; "none": no accepted homography), H (court -> image, or None),
-    reason (why there is no H / why detection ran), metrics of the accepted refinement.
+    reason (why there is no H / why detection ran), metrics of the accepted refinement, index (the
+    frame's position in the sequence of update() calls, from 0), and backfill: a list of
+    (index, result) for EARLIER frames that the backward fill has now given a homography (status
+    "tracked_back"); callers replace their stored results for those indices.
     """
 
     def __init__(self, exclude=None, params: TrackParams = TrackParams(),
@@ -235,16 +246,24 @@ class CourtTracker:
         self.exclude = exclude
         self.p = params
         self.lane_params = lane_params
-        self.detect_fn = detect_fn or (lambda frame: detect_lanes(frame, exclude, lane_params))
+        self.detect_fn = detect_fn  # None: detect_lanes on this frame, reusing the tracker's line mask
         self.H = None             # last accepted homography, carried by motion through failures
         self.fails = 0
         self.prev = None          # (BGR frame, feature mask, hist) of the previous frame
         self.refiner = None
         self.orb = cv2.ORB_create(nfeatures=params.motion.n_features)
         self.matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
+        self.n = 0                # index of the next frame
+        self.lost_n = 0           # frames since the track was lost (detection cadence)
+        self.kept = deque(maxlen=params.backfill_max)   # frames kept while lost, for the backward fill
+
+    def _detect(self, frame, mask):
+        if self.detect_fn is not None:
+            return self.detect_fn(frame)
+        return detect_lanes(frame, self.exclude, self.lane_params, mask=mask)
 
     def _from_detection(self, frame, mask, valid):
-        lanes = [d for d in self.detect_fn(frame) if d.status == "detected"]
+        lanes = [d for d in self._detect(frame, mask) if d.status == "detected"]
         tried = []
         for d in lanes:
             r = self.refiner.refine(lane_homography(d.corners), mask, valid)
@@ -253,9 +272,44 @@ class CourtTracker:
                 return r, tried
         return None, tried or ["no_trusted_lane"]
 
+    def _keep(self, idx, frame, mask, feat):
+        """Keep a lost frame compactly: masks as packed bits, greyscale as lossless PNG."""
+        _, png = cv2.imencode(".png", cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), [cv2.IMWRITE_PNG_COMPRESSION, 1])
+        self.kept.append((idx, mask.shape, np.packbits(mask > 0), np.packbits(feat > 0), png))
+
+    def _backfill(self, H, frame, feat, valid):
+        """Track backwards from the frame just locked (H, frame, feat) through the kept frames."""
+        out = []
+        later, later_feat = frame, feat
+        fails = 0
+        while self.kept:
+            idx, shape, pm, pf, png = self.kept.pop()          # newest first
+            n = shape[0] * shape[1]
+            mask = np.unpackbits(pm)[:n].reshape(shape) * np.uint8(255)
+            f = np.unpackbits(pf)[:n].reshape(shape) * np.uint8(255)
+            grey = cv2.cvtColor(cv2.imdecode(png, cv2.IMREAD_GRAYSCALE), cv2.COLOR_GRAY2BGR)
+            M, met = estimate_motion(later, grey, later_feat, f, params=self.p.motion,
+                                     orb=self.orb, matcher=self.matcher)
+            prior = M @ H if M is not None else H
+            prior = prior / prior[2, 2]
+            r = self.refiner.refine(prior, mask, valid)
+            if r.accepted:
+                H, fails = r.H, 0
+                out.append((idx, {"status": "tracked_back", "H": r.H, "reason": "", "metrics": r.metrics,
+                                  "motion": met.get("status", ""), "index": idx, "backfill": []}))
+            else:
+                H, fails = prior, fails + 1
+                if fails >= self.p.lost_after:
+                    break
+            later, later_feat = grey, f
+        self.kept.clear()
+        return out[::-1]
+
     def update(self, frame) -> dict:
         if self.refiner is None:
             self.refiner = _Refiner(frame.shape, self.p)
+        idx = self.n
+        self.n += 1
         floor = floor_mask(frame, self.lane_params)
         mask = white_line_mask(frame, self.exclude, self.lane_params, floor)
         valid = None if self.exclude is None else self.exclude == 0
@@ -263,11 +317,13 @@ class CourtTracker:
         if self.exclude is not None:
             feat[self.exclude > 0] = 0
         hist = _hist(frame)
-        out = {"status": "none", "H": None, "reason": "", "metrics": {}}
+        out = {"status": "none", "H": None, "reason": "", "metrics": {}, "index": idx, "backfill": []}
 
         cut = self.prev is not None and cv2.compareHist(self.prev[2], hist, cv2.HISTCMP_CORREL) < self.p.cut_min_hist_corr
         if cut:
             self.H, self.fails = None, 0
+            self.kept.clear()           # frames before a cut belong to another shot
+            self.lost_n = 0
         reasons = []
         if self.H is not None:
             M, met = estimate_motion(self.prev[0], frame, self.prev[1], feat, params=self.p.motion,
@@ -286,12 +342,23 @@ class CourtTracker:
                 self.fails += 1
                 if self.fails >= self.p.lost_after:
                     self.H = None
+                    self.lost_n = 0
         if out["status"] == "none" and (self.H is None or cut):
-            r, tried = self._from_detection(frame, mask, valid)
-            reasons.append(("cut;" if cut else "") + "detect:" + "|".join(tried))
-            if r is not None:
-                self.H, self.fails = r.H, 0
-                out.update(status="detected", H=r.H, metrics=r.metrics)
+            if self.lost_n % self.p.detect_every_lost == 0:
+                r, tried = self._from_detection(frame, mask, valid)
+                reasons.append(("cut;" if cut else "") + "detect:" + "|".join(tried))
+                if r is not None:
+                    self.H, self.fails = r.H, 0
+                    out.update(status="detected", H=r.H, metrics=r.metrics)
+            else:
+                reasons.append(("cut;" if cut else "") + "lost")
+            self.lost_n += 1
+        if out["status"] == "none":
+            self._keep(idx, frame, mask, feat)
+        else:
+            self.lost_n = 0
+            if self.kept:
+                out["backfill"] = self._backfill(out["H"], frame, feat, valid)
         out["reason"] = " ".join(reasons)
         self.prev = (frame, feat, hist)
         return out

@@ -7,9 +7,10 @@ into CHUNK_S-second chunks that each start cold (no state from the previous chun
 that check's per-frame lane detections (results/rbl/mapping/mapping_frames.csv, one frame every 2 s):
 
 - coverage: frames with an accepted homography, vs frames with a trusted lane;
-- agreement: on frames where the tracker carried the court from the previous frame ("tracked", so the
-  lane detection of that frame was not used) and the lane detector found a trusted lane, the distance
-  between the tracker's projected lane corners and the detected corners;
+- agreement: on frames where the tracker carried the court from a neighbouring frame ("tracked" forwards
+  or "tracked_back" by the backward fill, so the lane detection of that frame was not used) and the lane
+  detector found a trusted lane, the distance between the tracker's projected lane corners and the
+  detected corners;
 - the four false trusted lanes found in the mapping check.
 
 Frames are decoded straight from the videos; contact sheets go to courtvision_data/rbl/tracking/
@@ -30,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from courtvision import fiba_court as fc  # noqa: E402
-from courtvision.court_tracker import CourtTracker  # noqa: E402
+from courtvision.court_tracker import TRACK_STATUSES, CourtTracker  # noqa: E402
 from courtvision.overlays import overlay_mask_for_video  # noqa: E402
 from courtvision.rbl.venues import RBL_DATA, VENUES  # noqa: E402
 
@@ -64,16 +65,21 @@ def _chunk(job):
     f = f0
     while f < f1:
         ok, frame = cap.read()
-        if not ok:
-            break
+        if not ok:   # a short chunk would silently drop frames (seen once under memory pressure)
+            raise RuntimeError(f"{game}: could not read frame {f} of chunk {f0}-{f1}")
         if (f - f0) % step == 0:
             t = time.perf_counter()
             out = tr.update(frame)
+            assert out["index"] == len(rows)
             rows.append({"game": game, "frame": f, "chunk_start": f0, "status": out["status"],
                          "reason": out["reason"], "motion": out.get("motion", ""),
                          "secs": round(time.perf_counter() - t, 3), "metrics": json.dumps(out["metrics"]),
                          "fail_metrics": json.dumps(out.get("fail_metrics", {})),
                          "H": json.dumps(np.round(out["H"], 8).tolist()) if out["H"] is not None else ""})
+            for j, r in out["backfill"]:   # the backward fill's time is counted in this frame's secs
+                rows[j].update(status=r["status"], motion=r["motion"], metrics=json.dumps(r["metrics"]),
+                               reason=rows[j]["reason"] + " back:ok",
+                               H=json.dumps(np.round(r["H"], 8).tolist()))
         f += 1
     cap.release()
     return rows
@@ -97,7 +103,8 @@ def summarise(df, mp):
         n = len(g)
         st = g.status.value_counts()
         lines.append(f"\n== {game}: {n} frames at {FPS} fps ==")
-        lines.append("status: " + ", ".join(f"{k} {st.get(k, 0)} ({st.get(k, 0) / n:.0%})" for k in ("detected", "tracked", "none")))
+        lines.append("status: " + ", ".join(f"{k} {st.get(k, 0)} ({st.get(k, 0) / n:.0%})" for k in TRACK_STATUSES))
+        lines.append(f"with homography: {(g.status != 'none').sum()} ({(g.status != 'none').mean():.0%})")
         lines.append(f"time per frame: median {g.secs.median():.2f} s, p90 {g.secs.quantile(.9):.2f} s, "
                      f"mean {g.secs.mean():.2f} s (detection runs: {(g.reason.str.contains('detect:')).sum()})")
         m = mp[mp.game == game].merge(g, on=["game", "frame"], how="inner", suffixes=("_lane", "_trk"))
@@ -106,10 +113,12 @@ def summarise(df, mp):
         lines.append(f"on the {len(m)} mapping-check frames: trusted correct lane {lane_ok.sum()}, "
                      f"tracker homography {has_h.sum()}; both {(lane_ok & has_h).sum()}, "
                      f"lane only {(lane_ok & ~has_h).sum()}, tracker only {(~lane_ok & has_h).sum()}")
-        a = m[lane_ok & (m.status_trk == "tracked")]
-        if len(a):
+        for status in ("tracked", "tracked_back"):
+            a = m[lane_ok & (m.status_trk == status)]
+            if not len(a):
+                continue
             e = np.array([lane_corner_error(json.loads(r.H), json.loads(r.corners)) for _, r in a.iterrows()])
-            lines.append(f"agreement with independent lane detections ({len(a)} tracked frames): max-corner "
+            lines.append(f"agreement with independent lane detections ({len(a)} {status} frames): max-corner "
                          f"median {np.median(e):.1f} px, p90 {np.quantile(e, .9):.1f} px, max {e.max():.1f} px, "
                          f"<= 10 px {(e <= 10).mean():.0%}")
             worst = a.assign(err=e).sort_values("err", ascending=False).head(5)
@@ -124,7 +133,7 @@ def summarise(df, mp):
 
 def sheets(df, videos, every=5, per=60, cols=6):
     lines = fc.full_court_lines(0.25)
-    colours = {"detected": (255, 255, 0), "tracked": (0, 255, 0), "none": (0, 0, 255)}
+    colours = {"detected": (255, 255, 0), "tracked": (0, 255, 0), "tracked_back": (0, 200, 255), "none": (0, 0, 255)}
     for game, g in df.groupby("game"):
         d = WORK / game
         d.mkdir(parents=True, exist_ok=True)

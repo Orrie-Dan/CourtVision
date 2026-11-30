@@ -139,3 +139,60 @@ def test_lane_homography_maps_painted_corners():
     H = _lane_view()
     c = _project(H, fc.PAINTED_LANE_CORNERS)
     assert np.allclose(_project(lane_homography(c), fc.PAINTED_LANE_CORNERS), c, atol=1e-3)
+
+
+def _scripted_detector(state):
+    """Fake lane detector: returns the lane of state["H"] when state["lane"] is True (lane in view)."""
+    calls = []
+
+    def detect(frame):
+        calls.append(state["i"])
+        return _fake_detector(state["H"])(frame) if state["lane"] else []
+    return detect, calls
+
+
+def test_backfill_covers_shot_that_starts_at_midcourt():
+    """Pan from mid-court (no lane) to the lane: detection finds the lane late, and the backward fill gives
+    every earlier frame of the shot a correct homography. Detection runs on every 3rd lost frame only."""
+    H0 = _lane_view()
+    state = {"lane": False, "H": None, "i": None}
+    detect, calls = _scripted_detector(state)
+    tr = CourtTracker(detect_fn=detect)
+    views, results = [], {}
+    for i, k in enumerate(range(10, -1, -1)):
+        H = _pan(H0, -70 * k, 4 * k, 1 + 0.01 * k)
+        views.append(H)
+        state.update(lane=k <= 1, H=H, i=i)
+        out = tr.update(_frame(H, seed=100 + k))
+        assert out["index"] == i
+        results[i] = out
+        for j, r in out["backfill"]:
+            assert results[j]["status"] == "none"
+            results[j] = r
+    assert calls == [0, 3, 6, 9]                       # lost: detect on frames 0, 3, 6, then found at 9
+    assert results[9]["status"] == "detected" and results[10]["status"] == "tracked"
+    for i in range(9):
+        assert results[i]["status"] == "tracked_back", (i, results[i]["reason"])
+        assert _err(views[i], results[i]["H"]) < 3.0, (i, results[i]["metrics"])
+
+
+def test_backfill_stops_at_a_cut():
+    """Frames before a shot cut belong to another shot and must not be backfilled."""
+    H0 = _lane_view()
+    state = {"lane": False, "H": None, "i": None}
+    detect, _ = _scripted_detector(state)
+    tr = CourtTracker(detect_fn=detect, params=TrackParams(detect_every_lost=1))
+    other = np.random.default_rng(5).integers(0, 255, (H_IMG, W, 3), dtype=np.uint8)   # not a court
+    backfilled = []
+    for i in range(3):
+        state.update(i=i)
+        backfilled += tr.update(other)["backfill"]
+    for i, k in enumerate([2, 1, 0], start=3):
+        H = _pan(H0, -70 * k)
+        state.update(lane=k == 0, H=H, i=i)
+        out = tr.update(_frame(H, seed=200 + k))
+        backfilled += out["backfill"]
+        if i == 3:
+            assert out["reason"].startswith("cut;") and [e[0] for e in tr.kept] == [3]
+    assert out["status"] == "detected"
+    assert sorted(j for j, _ in backfilled) == [3, 4]
