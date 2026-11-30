@@ -66,3 +66,22 @@ def model_lines(step: float = 0.1) -> dict:
                                   _arc((BASKET_X, 0), three_r, -a3, a3, step),
                                   _segment((three_x, three_y), (0, three_y), step)]),
     }
+
+
+COURT_LEN = 2 * HALF_LEN     # baseline inner edge to the other baseline's inner edge
+
+
+def full_court_lines(step: float = 0.1) -> dict:
+    """{name: (N, 2) points} for the whole court in the same frame as `model_lines` (x = 0 at the near
+    baseline's inner edge, the far baseline at x = COURT_LEN): both halves' markings (the far half is the
+    near half mirrored, x -> COURT_LEN - x), both sidelines, the centre line and the centre circle."""
+    sy = HALF_W + _h
+    out = {}
+    for name, q in model_lines(step).items():
+        out[name] = q
+        out["far_" + name] = np.column_stack([COURT_LEN - q[:, 0], q[:, 1]])
+    out["sideline_neg"] = _segment((BASELINE_X, -sy), (COURT_LEN - BASELINE_X, -sy), step)
+    out["sideline_pos"] = _segment((BASELINE_X, sy), (COURT_LEN - BASELINE_X, sy), step)
+    out["centre_line"] = _segment((HALF_LEN, -HALF_W), (HALF_LEN, HALF_W), step)
+    out["centre_circle"] = _arc((HALF_LEN, 0), FT_RADIUS - _h, 0, 2 * np.pi, step)
+    return out

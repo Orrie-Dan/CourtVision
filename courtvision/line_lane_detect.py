@@ -143,7 +143,9 @@ def floor_mask(frame, params: LineLaneParams = LineLaneParams()) -> np.ndarray:
     return out
 
 
-def white_line_mask(frame, exclude=None, params: LineLaneParams = LineLaneParams()) -> np.ndarray:
+def white_line_mask(frame, exclude=None, params: LineLaneParams = LineLaneParams(), floor=None) -> np.ndarray:
+    """uint8 mask (255) of white court-line pixels on the floor. `floor`: a precomputed floor_mask(frame)
+    (callers that also need the floor mask pass it to avoid computing it twice)."""
     # Whiteness = darkest channel: high only where all channels are high. A white line on light,
     # saturated wood has the wood's brightness (V) but not its saturation, so a top-hat on V misses it.
     white = frame.min(axis=2)
@@ -151,7 +153,7 @@ def white_line_mask(frame, exclude=None, params: LineLaneParams = LineLaneParams
     top = cv2.morphologyEx(white, cv2.MORPH_TOPHAT, k)
     sat = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)[..., 1]
     m = ((top >= params.min_tophat) & (sat <= params.max_sat)).astype(np.uint8) * 255
-    m[floor_mask(frame, params) == 0] = 0
+    m[(floor_mask(frame, params) if floor is None else floor) == 0] = 0
     if exclude is not None:
         m[exclude > 0] = 0
     return m

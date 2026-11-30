@@ -1,0 +1,18 @@
+
+== bk_arena: 3000 frames at 5 fps ==
+status: detected 31 (1%), tracked 2101 (70%), none 868 (29%)
+time per frame: median 0.94 s, p90 4.85 s, mean 2.35 s (detection runs: 877)
+on the 300 mapping-check frames: trusted correct lane 175, tracker homography 213; both 175, lane only 0, tracker only 38
+agreement with independent lane detections (169 tracked frames): max-corner median 2.8 px, p90 5.2 px, max 65.5 px, <= 10 px 97%
+  worst: 51540 (65 px), 41460 (22 px), 46920 (20 px), 46860 (17 px), 47160 (10 px)
+false lane frame 46080: tracker none (detect:low_support)
+false lane frame 47280: tracker tracked ()
+false lane frame 52680: tracker tracked ()
+
+== petit_stade: 3000 frames at 5 fps ==
+status: detected 25 (1%), tracked 1256 (42%), none 1719 (57%)
+time per frame: median 2.29 s, p90 9.11 s, mean 4.18 s (detection runs: 1736)
+on the 300 mapping-check frames: trusted correct lane 106, tracker homography 129; both 106, lane only 0, tracker only 23
+agreement with independent lane detections (99 tracked frames): max-corner median 5.6 px, p90 8.5 px, max 21.4 px, <= 10 px 93%
+  worst: 49860 (21 px), 48660 (18 px), 51240 (14 px), 43440 (13 px), 53040 (12 px)
+false lane frame 45660: tracker none (detect:not_above_floor)
