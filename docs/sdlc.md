@@ -163,7 +163,7 @@ R = responsible, A = accountable, C = consulted, I = informed.
 | Need | Tool |
 |---|---|
 | Code, review, tags | git + GitHub (`Orrie-Dan/CourtVision`) |
-| Work tracking | the backlog in `project/work_plan.md` now; GitHub Issues + Milestones (one per release) + a Project board, if the owner agrees |
+| Work tracking | GitHub Issues (one per backlog item) + Milestones (one per release) + project board https://github.com/users/Orrie-Dan/projects/1; plan in `project/work_plan.md` |
 | CI | GitHub Actions (proposed) |
 | Docs | Markdown in `docs/` |
 | Labels | own HTML tools; CVAT or Roboflow for boxes |

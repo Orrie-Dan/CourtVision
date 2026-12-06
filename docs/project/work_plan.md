@@ -108,6 +108,10 @@ Status: `todo` · `doing` · `done` · `blocked`. Owner hours are labelling and 
 
 ## 6. How status is reported
 
+- **Live tracker:** GitHub Issues (one per backlog item, `[ID]` in the title), milestones per release, and the
+  project board https://github.com/users/Orrie-Dan/projects/1. Status lives there; this file is the plan.
+  New items are added in both places at sprint planning.
+
 - **Each sprint:** `project/sprints/sprint-NN.md` holds the plan at the start and the review at the end:
   done / not done, scoreboard changes, decisions, retrospective.
 - **Each month:** the capability scorecard levels (`vision.md` §4) and the risk register are updated.
