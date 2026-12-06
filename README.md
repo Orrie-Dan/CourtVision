@@ -32,6 +32,13 @@ scripts/rbl_mapping_check.py continuous play: trusted-lane coverage + homography
 notebooks/
   courtvision_phase3.ipynb   current notebook (run on Kaggle)
   archive/                   original Phase 3 notebook + handover, unmodified
+docs/vision.md               end goal, milestones, metrics and targets (start here)
+docs/plan.md                 development plan: phases, tasks, exit criteria, what we need
+docs/requirements.md         functional and non-functional requirements (SRS)
+docs/architecture.md         target architecture and where existing modules fit
+docs/sdlc.md                 development process, Definition of Done, testing
+docs/adr/                    architecture decision records
+docs/project/                work plan (milestones, sprints, backlog), risk register, sprint notes
 docs/phase3_calibration.md   conventions, findings, removed-code map, next stages
 docs/rbl_lane_detection.md   RBL lane detector: method, in-sample and held-out results
 docs/rbl_mapping_check.md    RBL coverage over continuous play and accuracy away from the lane
