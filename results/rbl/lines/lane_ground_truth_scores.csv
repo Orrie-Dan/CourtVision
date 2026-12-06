@@ -1,0 +1,51 @@
+venue,frame,gt_visible,status,n_lanes,matched_lane,matched_status,mean_err_px,max_err_px,corner_err_px
+bk_arena,25149,False,none,0,,,,,
+bk_arena,28502,False,none,0,,,,,
+bk_arena,29620,True,detected,1,0.0,detected,1.13,2.91,"[0.5, 0.61, 2.91, 0.5]"
+bk_arena,31855,True,none,0,,,,,
+bk_arena,38562,False,none,0,,,,,
+bk_arena,43033,True,detected,1,0.0,detected,1.14,1.8,"[0.71, 0.63, 1.8, 1.4]"
+bk_arena,51975,True,detected,1,0.0,detected,1.34,2.12,"[0.61, 2.12, 1.39, 1.25]"
+bk_arena,53093,True,detected,1,0.0,detected,1.37,2.15,"[1.5, 0.28, 2.15, 1.55]"
+bk_arena,69859,False,none,0,,,,,
+bk_arena,89978,True,detected,1,0.0,detected,1.44,2.13,"[0.51, 1.5, 2.13, 1.62]"
+bk_arena,95567,False,none,0,,,,,
+bk_arena,102274,False,none,0,,,,,
+bk_arena,107862,False,none,0,,,,,
+bk_arena,119040,True,none,0,,,,,
+bk_arena,130217,True,detected,1,0.0,detected,1.38,3.26,"[0.81, 3.26, 1.12, 0.32]"
+bk_arena,135806,True,detected,1,0.0,detected,1.08,2.2,"[1.22, 0.5, 0.41, 2.2]"
+bk_arena,144748,True,detected,1,0.0,detected,1.57,2.22,"[1.24, 2.0, 2.22, 0.81]"
+bk_arena,150337,False,none,0,,,,,
+bk_arena,155926,True,detected,1,0.0,detected,1.14,1.84,"[0.22, 1.84, 1.14, 1.36]"
+bk_arena,159279,True,detected,1,0.0,detected,1.64,2.77,"[0.5, 2.77, 0.85, 2.43]"
+bk_arena,168221,True,partial,1,0.0,partial,1.32,2.28,"[0.81, 2.28, 1.98, 0.22]"
+bk_arena,190576,False,none,0,,,,,
+bk_arena,191694,True,detected,1,0.0,detected,1.31,1.84,"[0.89, 1.12, 1.84, 1.39]"
+bk_arena,192811,True,detected,1,0.0,detected,1.11,2.2,"[0.61, 2.2, 0.1, 1.55]"
+bk_arena,200636,True,detected,1,0.0,detected,1.15,1.97,"[0.28, 1.2, 1.97, 1.13]"
+petit_stade,5429,False,none,0,,,,,
+petit_stade,15081,False,none,0,,,,,
+petit_stade,17494,False,none,0,,,,,
+petit_stade,29560,True,detected,1,0.0,detected,0.64,1.02,"[0.81, 0.41, 0.32, 1.02]"
+petit_stade,40419,False,none,0,,,,,
+petit_stade,50071,False,none,0,,,,,
+petit_stade,56104,True,detected,1,0.0,detected,1.79,3.1,"[0.95, 0.41, 2.7, 3.1]"
+petit_stade,63343,False,none,0,,,,,
+petit_stade,64550,True,detected,1,0.0,detected,2.73,3.69,"[3.69, 3.22, 3.06, 0.95]"
+petit_stade,83855,True,none,0,,,,,
+petit_stade,86268,False,none,0,,,,,
+petit_stade,89887,False,none,0,,,,,
+petit_stade,112812,False,none,0,,,,,
+petit_stade,123671,False,none,0,,,,,
+petit_stade,124877,False,none,0,,,,,
+petit_stade,127291,False,none,0,,,,,
+petit_stade,129704,True,detected,1,0.0,detected,1.92,4.2,"[4.2, 0.91, 1.92, 0.64]"
+petit_stade,130910,True,none,0,,,,,
+petit_stade,134530,True,none,0,,,,,
+petit_stade,138149,True,detected,1,0.0,detected,1.46,2.97,"[2.97, 1.56, 0.78, 0.51]"
+petit_stade,141769,False,none,0,,,,,
+petit_stade,147802,True,detected,1,0.0,detected,1.06,1.26,"[0.85, 0.98, 1.26, 1.14]"
+petit_stade,165900,False,none,0,,,,,
+petit_stade,175553,True,none,0,,,,,
+petit_stade,215369,False,none,0,,,,,
